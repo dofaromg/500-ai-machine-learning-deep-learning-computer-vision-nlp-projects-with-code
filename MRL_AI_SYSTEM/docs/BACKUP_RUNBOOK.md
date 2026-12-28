@@ -49,22 +49,33 @@ OUT_DIR=/path/to/out bash MRL_AI_SYSTEM/scripts/make_backup_bundle.sh
 
 **最佳路徑**：若 host 宣告 file-upload capability，以 binary `put_file` 直傳 `*.tar.gz` 到雲母體資料夾。
 
-**回退路徑**（host 無 binary 能力）：將 archive 以 `split -b 3500000 -d -a 2` 切成 3.5 MB 的二進位塊，每塊 `base64 -w 0` 編碼後上傳：
+**回退路徑**（host 無 binary 能力）：將 archive 以 `split` 切成 3.5 MB 的二進位塊，每塊 `base64 -w 0` 編碼。切割的字尾結構 `.tar.gz.part??.b64` 讓 `.b64` 剝離後仍保留 `.part??` 排序，不假設塊數。
 
 ```bash
-cd $OUT_DIR
-split -b 3500000 -d -a 2 MRL_AI_SYSTEM-<utc>-<short>.tar.gz chunk_
-for c in chunk_*; do base64 -w 0 "$c" > "${c}.b64"; done
-sha256sum chunk_* MRL_AI_SYSTEM-<utc>-<short>.tar.gz > reassembly.sha256
+cd "$OUT_DIR"
+BASE="MRL_AI_SYSTEM-<utc>-<short>"
+split -b 3500000 -d -a 2 "${BASE}.tar.gz" "${BASE}.tar.gz.part"
+# 產生 ${BASE}.tar.gz.part00, .part01, …（塊數依 archive 大小而定）
+for p in "${BASE}".tar.gz.part??; do
+  base64 -w 0 "$p" > "${p}.b64"
+done
+sha256sum "${BASE}".tar.gz.part?? "${BASE}.tar.gz" > "${BASE}.reassembly.sha256"
+# 上傳：${BASE}.tar.gz.part??.b64 (全部) 與 ${BASE}.reassembly.sha256
 ```
 
-每塊 base64 大小 ≤4.67 MB，可透過文字寫入 API 落雲。重組時：
+每塊 base64 大小 ≤4.67 MB，可透過文字寫入 API 落雲。重組時（不假設塊數）：
 
 ```bash
-# 將雲端下載的三塊依序：
-for f in *.tar.gz.b64.part0*; do base64 -d "$f" > "${f%.b64}.bin"; done
-cat *.part00.bin *.part01.bin *.part02.bin > MRL_AI_SYSTEM-<utc>-<short>.tar.gz
-sha256sum MRL_AI_SYSTEM-<utc>-<short>.tar.gz   # 必須對上 .sha256
+cd <local-dir-with-downloaded-parts>
+BASE="MRL_AI_SYSTEM-<utc>-<short>"
+# 1. 解碼每塊 .b64 → 二進位（還原原始 ${BASE}.tar.gz.part??）
+for f in "${BASE}".tar.gz.part??.b64; do
+  base64 -d "$f" > "${f%.b64}"
+done
+# 2. 依字典序串接（LC_ALL=C 確保 .part00 .part01 … 正確順序）
+LC_ALL=C ls "${BASE}".tar.gz.part?? | LC_ALL=C sort | xargs cat > "${BASE}.tar.gz"
+# 3. 驗證整檔 sha256（對上 .sha256 檔與 .reassembly.sha256 最後一行）
+sha256sum "${BASE}.tar.gz"
 ```
 
 ### 2.3 Git tag 固化
