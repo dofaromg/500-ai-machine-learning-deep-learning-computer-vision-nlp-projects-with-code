@@ -96,7 +96,7 @@ git push origin MRL_AI_SYSTEM-snapshot-<utc>-<short-sha>
 3. 若為切塊備份，依 2.2 的重組指令還原出 `.tar.gz`
 4. 驗證：`sha256sum *.tar.gz` 必須對上 `.sha256`
 5. 解包：`tar -xzf MRL_AI_SYSTEM-<utc>-<short>.tar.gz`
-6. 可選再驗：`cd MRL_AI_SYSTEM/.. && sha256sum -c <(awk 'NF==2 && /^[0-9a-f]{64}/' <utc>-<short>.manifest.txt)`
+6. 可選再驗：`cd MRL_AI_SYSTEM/.. && sha256sum -c <(awk 'NF==2 && /^[0-9a-f]{64}/' MRL_AI_SYSTEM-<utc>-<short>.manifest.txt)`
 
 ### Path B：從 Git tag 還原
 
@@ -109,7 +109,19 @@ git checkout MRL_AI_SYSTEM-snapshot-<utc>-<short-sha>
 
 ### Path C：雙層交叉驗證
 
-1. Path B 取得的 subtree，執行 `OUT_DIR=./verify bash MRL_AI_SYSTEM/scripts/make_backup_bundle.sh`
+腳本在 Git 工作區內以自身位置決定 repo root（`HERE/REPO_ROOT`）並在其中跑 `git rev-parse HEAD`，因此必須於 Git checkout 內執行，不能直接放到解包後的裸目錄。
+
+1. Path B 取得 checkout 後：
+   - 若該 snapshot commit 已包含 `MRL_AI_SYSTEM/scripts/make_backup_bundle.sh`：直接執行
+     `OUT_DIR=./verify bash MRL_AI_SYSTEM/scripts/make_backup_bundle.sh`
+   - **若該 snapshot commit 早於 builder**（如 `d70652a69ebf4f29fada4574aa258c4668775b21`，builder 是 PR #15 才加入）：先從含 builder 的 commit 複製腳本到此 checkout 的相同路徑，再執行：
+     ```bash
+     git show <builder-commit>:MRL_AI_SYSTEM/scripts/make_backup_bundle.sh \
+       > MRL_AI_SYSTEM/scripts/make_backup_bundle.sh
+     chmod +x MRL_AI_SYSTEM/scripts/make_backup_bundle.sh
+     OUT_DIR=./verify bash MRL_AI_SYSTEM/scripts/make_backup_bundle.sh
+     ```
+     該腳本為 untracked，`git ls-files` 不會列入，且本 bundler 從 `git archive HEAD:MRL_AI_SYSTEM` 取檔內容，因此 archive 不受新加入的腳本干擾。
 2. 所得 archive_sha256 必須與雲母體備份存檔層 `.sha256` 完全相同
 3. 不同 → host tar/gzip 版本差異或 tree 被改
 
