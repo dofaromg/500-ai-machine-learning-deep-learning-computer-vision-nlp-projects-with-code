@@ -9,9 +9,12 @@
 #   MRL_AI_SYSTEM-<utc-stamp>-<short-sha>.sha256      whole-archive digest
 #
 # Determinism design:
-#   - Contents come from `git archive HEAD:MRL_AI_SYSTEM` so the archive
-#     and per-file hashes reflect ONLY what is committed. Uncommitted
-#     edits in the working tree never leak in.
+#   - Contents come from raw tree blobs via `git ls-tree` + `git cat-file
+#     blob`, so the archive and per-file hashes reflect ONLY what is
+#     committed. Uncommitted edits in the working tree never leak in,
+#     AND .gitattributes export rules (`export-ignore`, `text`, etc.) and
+#     host line-ending settings (`core.autocrlf`) do NOT apply — the
+#     stored bytes are exactly the committed blob.
 #   - GNU tar normalises order (--sort=name), times (--mtime=@commit_epoch),
 #     ownership (--owner=0 --group=0 --numeric-owner), and modes
 #     (--mode='u=rwX,go=rX' → 0644/0755 from the tree's real modes,
@@ -49,10 +52,38 @@ DIGEST="$OUT_DIR/${BASE}.sha256"
 
 # --- Stage the committed tree in a scratch directory so the archive
 #     and per-file hashes never reflect uncommitted working-tree edits.
+#     Use raw blobs (`git ls-tree` + `git cat-file blob`) instead of
+#     `git archive`, because `git archive` applies .gitattributes export
+#     rules (`export-ignore`, `text`) and can convert line endings under
+#     `core.autocrlf`; raw-blob extraction is byte-identical to the
+#     committed tree on every host. Executable bit comes from the tree
+#     mode (100755 vs 100644); symlinks (120000) are recreated as
+#     symlinks. Submodules (160000 gitlink) are left out deliberately
+#     (no recursive fetch here).
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
-git archive --format=tar --prefix="${SUBTREE_REL}/" "HEAD:${SUBTREE_REL}" \
-  | tar -xf - -C "$STAGING"
+git ls-tree -r -z "HEAD:${SUBTREE_REL}" | \
+while IFS= read -r -d '' entry; do
+  header="${entry%%$'\t'*}"       # "<mode> <type> <hash>"
+  entry_path="${entry#*$'\t'}"     # path within the subtree
+  entry_mode="${header%% *}"
+  rest="${header#* }"
+  entry_type="${rest%% *}"
+  entry_hash="${rest##* }"
+  [ "$entry_type" = "blob" ] || continue
+  target="${STAGING}/${SUBTREE_REL}/${entry_path}"
+  mkdir -p -- "$(dirname -- "$target")"
+  if [ "$entry_mode" = "120000" ]; then
+    ln -s -- "$(git cat-file blob "$entry_hash")" "$target"
+  else
+    git cat-file blob "$entry_hash" > "$target"
+    if [ "$entry_mode" = "100755" ]; then
+      chmod 0755 -- "$target"
+    else
+      chmod 0644 -- "$target"
+    fi
+  fi
+done
 
 # --- Deterministic archive from the staging copy.
 LC_ALL=C tar \

@@ -96,7 +96,8 @@ git push origin MRL_AI_SYSTEM-snapshot-<utc>-<short-sha>
 3. 若為切塊備份，依 2.2 的重組指令還原出 `.tar.gz`
 4. 驗證：`sha256sum *.tar.gz` 必須對上 `.sha256`
 5. 解包：`tar -xzf MRL_AI_SYSTEM-<utc>-<short>.tar.gz`
-6. 可選再驗：`cd MRL_AI_SYSTEM/.. && sha256sum -c <(awk 'NF==2 && /^[0-9a-f]{64}/' MRL_AI_SYSTEM-<utc>-<short>.manifest.txt)`
+6. 可選再驗：`cd MRL_AI_SYSTEM/.. && sha256sum -c <(awk '/^sha256  path$/{p=1; next} p' MRL_AI_SYSTEM-<utc>-<short>.manifest.txt)`
+   <br>（以 `sha256  path` 標頭為界取尾段，不做空白欄位數過濾，檔名含空白也能驗到）
 
 ### Path B：從 Git tag 還原
 
